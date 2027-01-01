@@ -1,8 +1,6 @@
 const Epreuve = require ('../model/Epreuve');
 const Commentaire = require('../model/Commentaire');
-const {getSkip, meta} = require('../util/pagination');
-const { enregistrer } = require('../middleware/upload');
-const Etudiant = 'nom prenom';
+//const Etudiant = 'nom prenom';
 
 const trouverEpreuve = async (id, user) => {
     const p = await Epreuve.findById(id);

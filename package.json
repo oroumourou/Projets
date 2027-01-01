@@ -3,10 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "description": "Express API starter with MongoDB, JWT authentication and email OTP verification",
-  "main": "src/server.js",
+  "main": "server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "start": "nodemon server.js",
+    "dev": "nodemon server.js",
     "test": "node --test",
     "check": "node --check src/server.js && node --check src/app.js && node --check src/auth.js"
   },
@@ -16,15 +16,24 @@
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
     "express-rate-limit": "^8.0.1",
+    "express-validator": "^7.3.2",
     "helmet": "^8.1.0",
+    "joi": "^18.3.2",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.18.0",
+    "morgan": "^1.12.1",
+    "multer": "^2.5.0",
     "nodemailer": "^10.6.0",
     "pino-http": "^10.5.0",
     "swagger-ui-express": "^5.0.1",
+    "yamljs": "^0.3.0",
     "zod": "^4.1.5"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "cross-env": "^10.1.0",
+    "nodemon": "^3.1.14"
   }
 }

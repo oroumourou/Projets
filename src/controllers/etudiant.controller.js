@@ -1,5 +1,5 @@
 const Etudiant = require('../model/Etudiant');
-const {errorResponse, successResponse} = require('../util/apiResponse');
+const {errorResponse, successResponse} = require('../utils/apiResponse');
 
 exports.getMe = async (req,res,next) => {
     try{

@@ -45,7 +45,7 @@ const errorHandler = (err,req,res,next) => {
     res.status(err.statusCode || 500).json({
         success: false,
         message: error.message || "Erreur serveur.",
-        ...err(process.env.NODE_ENV === 'development' && { statck: err.statck });
+        ...err(process.env.NODE_ENV === 'development' && { statck: err.statck })
     });
     
 };
