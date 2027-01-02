@@ -32,8 +32,8 @@ tags:
   - name: Pages
     description: Pages HTML servies par l'application
 
-  # ------------------------------------------------------------------ SANTÉ
 paths:
+  # ------------------------------------------------------------------ SANTÉ
   /health:
     get:
       tags: [Santé]
@@ -301,7 +301,7 @@ paths:
         - { in: query, name: matiere, schema: { type: string }, description: Filtre sur la matière }
         - { in: query, name: universite, schema: { type: string }, description: Code de l'université (ex. UAC) }
         - { in: query, name: etablissement, schema: { type: string }, description: Code de l'établissement }
-        - { in: query, name: niveau, schema: { type: string }, description: Code du niveau (ex. L3) }
+        - { in: query, name: niveau, schema: { type: string }, description: "Code du niveau (ex. L3)" }
         - { in: query, name: search, schema: { type: string }, description: Recherche plein texte sur la matière et la filière }
         - in: query
           name: sort
@@ -629,10 +629,10 @@ components:
         nom: { type: string, example: BORGUI }
         prenom: { type: string, example: Orou }
         numero: { type: string, example: '+229 01 23 45 67', description: Facultatif }
-        universite: { type: string, example: UAC, description: Code autorisé (voir src/utils/option.js) }
+        universite: { type: string, example: UAC, description: "Code autorisé (voir src/utils/option.js)" }
         etablissement: { type: string, nullable: true, description: Facultatif }
         filiere: { type: string, example: Administration des réseaux informatiques }
-        niveau: { type: string, example: L3, description: Code autorisé (CP1, CP2, L1, L2, L3, M1, M2, D1, D2, D3) }
+        niveau: { type: string, example: L3, description: "Code autorisé (CP1, CP2, L1, L2, L3, M1, M2, D1, D2, D3)" }
     ReponseInscription:
       type: object
       properties:
@@ -769,7 +769,7 @@ components:
         universite: { type: string, example: UAC }
         etablissement: { type: string, example: ENEAM, description: Facultatif }
         niveau: { type: string, example: L3 }
-        image: { type: string, format: binary, description: Image facultative (jpg, jpeg, png, webp, 10 Mo max) }
+        image: { type: string, format: binary, description: "Image facultative (jpg, jpeg, png, webp, 10 Mo max)" }
     EpreuveModif:
       type: object
       description: Tous les champs sont facultatifs
@@ -778,7 +778,7 @@ components:
         universite: { type: string, example: UAC }
         etablissement: { type: string, example: ENEAM }
         niveau: { type: string, example: L3 }
-        image: { type: string, format: binary, description: Nouvelle image facultative (10 Mo max) }
+        image: { type: string, format: binary, description: "Nouvelle image facultative (10 Mo max)" }
     ReponseListeEpreuves:
       type: object
       properties:

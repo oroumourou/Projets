@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const path = require('path');
+const swaggerUi = require('swagger-ui-express');
+const YAML = require('yamljs');
 require('dotenv').config();
 const errorHandler = require('./middleware/erreur');
 const etudiantRoute = require('./routes/etudiant.route');
@@ -12,6 +14,17 @@ const { timeStamp } = require('console');
 const { success } = require('zod');
 const app = express();
 const allowedOrigins = (process.env.CORS_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean);
+
+// Montée avant helmet() pour que sa politique CSP ne bloque pas l'interface Swagger.
+const swaggerDocument = YAML.load(path.join(__dirname, 'docs/openApi.yaml'));
+
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, {
+    customSiteTitle: 'API Épreuves & Étudiants — Documentation'
+}));
+
+app.get('/openapi.yaml', (req, res) => {
+    res.sendFile(path.join(__dirname, 'docs/openApi.yaml'));
+});
 
 app.use(helmet());
 app.use(express.json());
