@@ -1,28 +1,38 @@
 openapi: 3.0.3
 info:
-  title: API Épreuves et Étudiants
+  title: API Épreuves & Étudiants
   version: 1.0.0
   description: |
-    Documentation de l'API backend.
+    API REST Express 5 + MongoDB (Mongoose) pour le partage d'épreuves universitaires.
 
-    **Authentification** : connecte-toi avec `POST /auth/connexion`, copie le token reçu,
-    clique sur le bouton **Authorize** (en haut à droite) et colle-le. Il sera envoyé
-    automatiquement sur les routes protégées (cadenas).
+    **Authentification** : appelle `POST /api/auth/connexion` (ou `POST /api/auth/verificetion-otp`),
+    copie le `token` reçu, clique sur **Authorize** puis colle-le. Le token est envoyé dans
+    l'en-tête `Authorization: Bearer <token>` sur les routes protégées (cadenas).
+
+    **Format des succès** : `{ "success": true, "message": "...", "data": { ... } }`.
+    **Format des erreurs** : `{ "success": false, "message": "..." }`.
+
+    **Limites de débit** :
+    - inscription : 5 requêtes par heure ;
+    - vérification OTP, connexion, réinitialisation, changement de mot de passe : 10 requêtes par 15 minutes ;
+    - renvoi OTP et mot de passe oublié : 3 requêtes par heure.
 servers:
-  - url: /mongo2
-    description: Serveur courant (préfixe défini dans app.js)
-
+  - url: http://localhost:5000
+    description: Serveur local (variable PORT, 5000 par défaut)
 tags:
   - name: Santé
   - name: Auth
-    description: Inscription, OTP, connexion et mot de passe
+    description: Inscription, code OTP, connexion, mot de passe
   - name: Étudiant
-    description: Profil de l'étudiant connecté
+    description: Profil de l'étudiant connecté (toutes les routes exigent un token)
   - name: Épreuves
     description: Gestion des épreuves
   - name: Commentaires
-    description: Commentaires sur les épreuves
+    description: Commentaires et notes sur les épreuves
+  - name: Pages
+    description: Pages HTML servies par l'application
 
+  # ------------------------------------------------------------------ SANTÉ
 paths:
   /health:
     get:
@@ -33,42 +43,79 @@ paths:
           description: API en ligne
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Succes' }
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: OK }
+                  timeStamp: { type: string, format: date-time }
+              example:
+                status: OK
+                timeStamp: '2026-01-01T10:00:00.000Z'
 
-# ---------------------------------------------------------------- AUTH
-  /auth/inscription:
+  /verification-email/{etudiantId}:
+    get:
+      tags: [Pages]
+      summary: Page HTML de vérification d'email
+      parameters:
+        - $ref: '#/components/parameters/EtudiantId'
+      responses:
+        '200':
+          description: Page HTML
+          content:
+            text/html:
+              schema: { type: string }
+
+  # ------------------------------------------------------------------- AUTH
+  /api/auth/inscription:
     post:
       tags: [Auth]
-      summary: Créer un compte (un code OTP est envoyé par email)
+      summary: Créer un compte étudiant (un code OTP est envoyé par email)
+      description: |
+        Crée le compte avec `isActive = false`. Un code OTP à 6 chiffres, valable 10 minutes,
+        est envoyé par email. En développement, le code est aussi renvoyé dans `data.otpCode`.
+        Limite : 5 requêtes par heure.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/Inscription' }
       responses:
-        '201': { $ref: '#/components/responses/Succes' }
-        '400': { $ref: '#/components/responses/Invalide' }
-        '409': { $ref: '#/components/responses/Conflit' }
-        '429': { $ref: '#/components/responses/TropDeRequetes' }
-
-  /auth/verification-otp:
-      post:
-        tags: [Auth]
-        summary: Vérifier le code OTP reçu par email
-        requestBody:
-          required: true
+        '201':
+          description: Compte créé, code OTP envoyé
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/VerificationOTP' }
-        responses:
-          '200': { $ref: '#/components/responses/Succes' }
-          '400': { $ref: '#/components/responses/Invalide' }
-          '429': { $ref: '#/components/responses/TropDeRequetes' }
+              schema: { $ref: '#/components/schemas/ReponseInscription' }
+        '400': { $ref: '#/components/responses/Invalide' }
+        '429': { $ref: '#/components/responses/TropDeRequetes' }
+        '500': { $ref: '#/components/responses/ErreurServeur' }
 
-  /auth/renvoyer-otp:
+  /api/auth/verificetion-otp:
     post:
       tags: [Auth]
-      summary: Renvoyer un code OTP
+      summary: Vérifier le code OTP reçu par email et connecter l'étudiant
+      description: |
+        Active le compte (`isActive = true`, `isVerified = true`) et renvoie un token JWT.
+        Limite : 10 requêtes par 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationOTP' }
+      responses:
+        '200':
+          description: Compte vérifié, token JWT renvoyé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseToken' }
+        '400': { $ref: '#/components/responses/Invalide' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '429': { $ref: '#/components/responses/TropDeRequetes' }
+
+  /api/auth/renvoi-otp:
+    post:
+      tags: [Auth]
+      summary: Renvoyer un code OTP de vérification
+      description: 'Limite : 3 requêtes par heure. Refusé si le compte est déjà vérifié.'
       requestBody:
         required: true
         content:
@@ -77,12 +124,17 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Succes' }
         '400': { $ref: '#/components/responses/Invalide' }
+        '404': { $ref: '#/components/responses/Introuvable' }
         '429': { $ref: '#/components/responses/TropDeRequetes' }
 
-  /auth/connexion:
+  /api/auth/connexion:
     post:
       tags: [Auth]
-      summary: Se connecter
+      summary: Se connecter avec email et mot de passe
+      description: |
+        Renvoie le profil et un token JWT (`JWT_EXPIRE`, 7 jours par défaut).
+        Le compte doit être vérifié (`isActive` et `isVerified`).
+        Limite : 10 requêtes par 15 minutes.
       requestBody:
         required: true
         content:
@@ -90,18 +142,29 @@ paths:
             schema: { $ref: '#/components/schemas/Connexion' }
       responses:
         '200':
-          description: Connexion réussie (le token est à copier dans « Authorize »)
+          description: Connexion réussie
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ReponseConnexion' }
+              schema: { $ref: '#/components/schemas/ReponseToken' }
         '400': { $ref: '#/components/responses/Invalide' }
-        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403':
+          description: Compte non vérifié ou désactivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseErreur' }
+              example:
+                success: false
+                message: "Compte non vérifiée.\n Vérifiez votre email."
         '429': { $ref: '#/components/responses/TropDeRequetes' }
 
-  /auth/password:
+  /api/auth/password-oublie:
     post:
       tags: [Auth]
-      summary: Mot de passe oublié (envoie un code par email)
+      summary: Demander un code de réinitialisation de mot de passe
+      description: |
+        Envoie un code à 6 chiffres valable 10 minutes. Répond toujours 200 pour ne pas
+        révéler si l'email existe. En développement, le code est aussi renvoyé dans `data.resetOtp`.
+        Limite : 3 requêtes par heure.
       requestBody:
         required: true
         content:
@@ -112,10 +175,13 @@ paths:
         '400': { $ref: '#/components/responses/Invalide' }
         '429': { $ref: '#/components/responses/TropDeRequetes' }
 
-  /auth/reinitialiser:
+  /api/auth/resset-password:
     post:
       tags: [Auth]
       summary: Réinitialiser le mot de passe avec le code reçu
+      description: |
+        Remplace le mot de passe et incrémente `sessionVersion` : les anciens tokens
+        ne sont plus valables. Limite : 10 requêtes par 15 minutes.
       requestBody:
         required: true
         content:
@@ -124,12 +190,16 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Succes' }
         '400': { $ref: '#/components/responses/Invalide' }
+        '404': { $ref: '#/components/responses/Introuvable' }
         '429': { $ref: '#/components/responses/TropDeRequetes' }
 
-  /auth/changer:
+  /api/auth/changer-password:
     post:
       tags: [Auth]
       summary: Changer son mot de passe (connecté)
+      description: |
+        Vérifie l'ancien mot de passe puis incrémente `sessionVersion`.
+        Limite : 10 requêtes par 15 minutes.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -142,17 +212,18 @@ paths:
         '401': { $ref: '#/components/responses/NonAuthentifie' }
         '429': { $ref: '#/components/responses/TropDeRequetes' }
 
-  /auth/deconnexion:
+  /api/auth/deconnexion:
     post:
       tags: [Auth]
       summary: Se déconnecter
+      description: Incrémente `sessionVersion` afin d'invalider le token courant.
       security: [{ bearerAuth: [] }]
       responses:
         '200': { $ref: '#/components/responses/Succes' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
 
-# ------------------------------------------------------------- ÉTUDIANT
-  /etudiant/moi:
+  # ---------------------------------------------------------------- ÉTUDIANT
+  /api/etudiant/me:
     get:
       tags: [Étudiant]
       summary: Voir mon profil
@@ -162,9 +233,10 @@ paths:
           description: Profil de l'étudiant connecté
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Succes' }
+              schema: { $ref: '#/components/schemas/ReponseProfil' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
-    patch:
+        '404': { $ref: '#/components/responses/Introuvable' }
+    put:
       tags: [Étudiant]
       summary: Modifier mon profil
       security: [{ bearerAuth: [] }]
@@ -174,14 +246,20 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateProfil' }
       responses:
-        '200': { $ref: '#/components/responses/Succes' }
+        '200':
+          description: Profil mis à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseProfil' }
         '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/Introuvable' }
 
-  /etudiant/moi/avatar:
+  /api/etudiant/me/avatar:
     put:
       tags: [Étudiant]
       summary: Envoyer ou remplacer ma photo de profil
+      description: 'Formats acceptés : jpg, jpeg, png, webp. Taille maximale : 5 Mo.'
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -191,40 +269,60 @@ paths:
               type: object
               required: [avatar]
               properties:
-                avatar: { type: string, format: binary, description: 'Image (jpg, png)' }
+                avatar:
+                  type: string
+                  format: binary
+                  description: Fichier image
       responses:
-        '200': { $ref: '#/components/responses/Succes' }
+        '200':
+          description: Avatar mis à jour
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  message: { type: string, example: Avatar mis à jour }
+                  data:
+                    type: object
+                    properties:
+                      avatar: { type: string, example: /uploads/avatar-123.png }
         '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
 
-        # -------------------------------------------------------------- ÉPREUVES
-  /epreuve:
+  # ---------------------------------------------------------------- ÉPREUVES
+  /api/epreuve:
     get:
       tags: [Épreuves]
-      summary: Lister les épreuves (avec filtres et pagination)
+      summary: Lister les épreuves (filtres, recherche et pagination)
       parameters:
-        - { $ref: '#/components/parameters/Page' }
-        - { $ref: '#/components/parameters/Limit' }
-        - { in: query, name: matiere, schema: { type: string }, description: "Le validateur actuel exige un ObjectId de 24 caractères" }
-        - { in: query, name: universite, schema: { type: string } }
-        - { in: query, name: etablissement, schema: { type: string } }
-        - { in: query, name: filiere, schema: { type: string } }
-        - { in: query, name: niveau, schema: { type: string } }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/LimitEpreuve'
+        - { in: query, name: matiere, schema: { type: string }, description: Filtre sur la matière }
+        - { in: query, name: universite, schema: { type: string }, description: Code de l'université (ex. UAC) }
+        - { in: query, name: etablissement, schema: { type: string }, description: Code de l'établissement }
+        - { in: query, name: niveau, schema: { type: string }, description: Code du niveau (ex. L3) }
+        - { in: query, name: search, schema: { type: string }, description: Recherche plein texte sur la matière et la filière }
         - in: query
           name: sort
           schema:
             type: string
-            enum: [createdAt, -createdAt, matiere, -matiere, niveau, etablissement, universite, filiere]
+            default: '-createdAt'
+            enum: [createdAt, -createdAt, matiere, -matiere, niveau, -niveau, universite, -universite, etablissement, -etablissement]
+          description: Ordre de tri (préfixe `-` pour l'ordre décroissant)
       responses:
         '200':
-          description: Liste paginée
+          description: Liste paginée des épreuves
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Succes' }
+              schema: { $ref: '#/components/schemas/ReponseListeEpreuves' }
         '400': { $ref: '#/components/responses/Invalide' }
     post:
       tags: [Épreuves]
-      summary: Ajouter une épreuve (avec image)
+      summary: Ajouter une épreuve (avec image facultative)
+      description: |
+        Champs lus par le contrôleur : `matiere`, `universite`, `etablissement`, `niveau`.
+        Image facultative (jpg, jpeg, png, webp), 10 Mo maximum, champ `image`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -232,44 +330,51 @@ paths:
           multipart/form-data:
             schema: { $ref: '#/components/schemas/EpreuveAjout' }
       responses:
-        '201': { $ref: '#/components/responses/Succes' }
+        '201':
+          description: Épreuve créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseEpreuve' }
         '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
 
-  /epreuve/mes-epreuves:
+  /api/epreuve/mes-produits:
     get:
       tags: [Épreuves]
       summary: Lister mes épreuves
       security: [{ bearerAuth: [] }]
       parameters:
-        - { $ref: '#/components/parameters/Page' }
-        - { $ref: '#/components/parameters/Limit' }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/LimitEpreuve'
       responses:
         '200':
           description: Liste paginée de mes épreuves
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Succes' }
+              schema: { $ref: '#/components/schemas/ReponseListeEpreuves' }
+        '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
 
-  /epreuve/{id}:
+  /api/epreuve/{id}:
     parameters:
-      - { $ref: '#/components/parameters/Id' }
+      - $ref: '#/components/parameters/Id'
     get:
       tags: [Épreuves]
-      summary: Voir une épreuve (connexion facultative)
-      security: [{}, { bearerAuth: [] }]
+      summary: Voir une épreuve avec ses commentaires
+      description: Route publique. `isOwner` vaut `false` si l'étudiant n'est pas l'auteur.
       responses:
         '200':
           description: Détail de l'épreuve
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Succes' }
-        '400': { $ref: '#/components/responses/Invalide' }
+              schema: { $ref: '#/components/schemas/ReponseDetailEpreuve' }
         '404': { $ref: '#/components/responses/Introuvable' }
-    patch:
+    put:
       tags: [Épreuves]
       summary: Modifier une épreuve (image facultative)
+      description: |
+        Tous les champs sont facultatifs. Seul l'auteur ou un administrateur peut modifier.
+        Image facultative (jpg, jpeg, png, webp), 10 Mo maximum, champ `image`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -277,35 +382,24 @@ paths:
           multipart/form-data:
             schema: { $ref: '#/components/schemas/EpreuveModif' }
       responses:
-        '200': { $ref: '#/components/responses/Succes' }
+        '200':
+          description: Épreuve mise à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseEpreuve' }
         '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/Interdit' }
         '404': { $ref: '#/components/responses/Introuvable' }
     delete:
       tags: [Épreuves]
-      summary: Supprimer une épreuve
+      summary: Supprimer une épreuve et ses commentaires
       security: [{ bearerAuth: [] }]
       responses:
         '200': { $ref: '#/components/responses/Succes' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/Interdit' }
         '404': { $ref: '#/components/responses/Introuvable' }
-
-  /epreuve/{epreuveId}/commentaires:
-    parameters:
-      - { $ref: '#/components/parameters/EpreuveId' }
-    get:
-      tags: [Commentaires]
-      summary: Lister les commentaires d'une épreuve
-      parameters:
-        - { $ref: '#/components/parameters/Page' }
-        - { $ref: '#/components/parameters/Limit' }
-      responses:
-        '200':
-          description: Liste paginée des commentaires
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Succes' }
-        '400': { $ref: '#/components/responses/Invalide' }
     post:
       tags: [Commentaires]
       summary: Commenter une épreuve
@@ -314,41 +408,90 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/Commentaire' }
+            schema: { $ref: '#/components/schemas/CommentaireInput' }
       responses:
-        '201': { $ref: '#/components/responses/Succes' }
+        '201':
+          description: Commentaire ajouté
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseCommentaire' }
         '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
         '404': { $ref: '#/components/responses/Introuvable' }
 
-        # ----------------------------------------------------------- COMMENTAIRES
-  /commentaire/{id}:
+  # ------------------------------------------------------------- COMMENTAIRES
+  /api/commentaire/epreuve/{epreuveId}:
     parameters:
-      - { $ref: '#/components/parameters/Id' }
-    patch:
+      - $ref: '#/components/parameters/EpreuveId'
+    get:
       tags: [Commentaires]
-      summary: Modifier un commentaire
+      summary: Lister les commentaires d'une épreuve
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/LimitCommentaire'
+      responses:
+        '200':
+          description: Commentaires triés du plus récent au plus ancien, avec la note moyenne
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseListeCommentaires' }
+        '400': { $ref: '#/components/responses/Invalide' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+    post:
+      tags: [Commentaires]
+      summary: Commenter une épreuve
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/Commentaire' }
+            schema: { $ref: '#/components/schemas/CommentaireInput' }
       responses:
-        '200': { $ref: '#/components/responses/Succes' }
+        '201':
+          description: Commentaire ajouté
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseCommentaire' }
         '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /api/commentaire/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Commentaires]
+      summary: Modifier un commentaire
+      description: Seul l'auteur ou un administrateur peut modifier. Envoie `contenu` et/ou `note`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommentaireModif' }
+      responses:
+        '200':
+          description: Commentaire mis à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReponseCommentaire' }
+        '400': { $ref: '#/components/responses/Invalide' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/Interdit' }
         '404': { $ref: '#/components/responses/Introuvable' }
     delete:
       tags: [Commentaires]
       summary: Supprimer un commentaire
+      description: Seul l'auteur ou un administrateur peut supprimer.
       security: [{ bearerAuth: [] }]
       responses:
         '200': { $ref: '#/components/responses/Succes' }
+        '400': { $ref: '#/components/responses/Invalide' }
         '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/Interdit' }
         '404': { $ref: '#/components/responses/Introuvable' }
 
-        # =====================================================================
+# =====================================================================
 components:
   securitySchemes:
     bearerAuth:
@@ -361,82 +504,146 @@ components:
       in: path
       name: id
       required: true
-      schema: { type: string, example: 665f1c2e8b3a4d0012345678 }
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}$'
+        example: 665f1c2e8b3a4d0012345678
       description: ObjectId MongoDB (24 caractères hexadécimaux)
     EpreuveId:
       in: path
       name: epreuveId
       required: true
-      schema: { type: string, example: 665f1c2e8b3a4d0012345678 }
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}$'
+        example: 665f1c2e8b3a4d0012345678
       description: ObjectId de l'épreuve
+    EtudiantId:
+      in: path
+      name: etudiantId
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}$'
+        example: 665f1c2e8b3a4d0012345678
+      description: ObjectId de l'étudiant
     Page:
       in: query
       name: page
       schema: { type: integer, minimum: 1, default: 1 }
-    Limit:
+      description: Numéro de page
+    LimitEpreuve:
       in: query
       name: limit
       schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      description: Nombre d'éléments par page (1 à 100, 20 par défaut)
+    LimitCommentaire:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      description: Nombre d'éléments par page (1 à 100, 10 par défaut)
 
   responses:
     Succes:
       description: Opération réussie
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Succes' }
+          schema: { $ref: '#/components/schemas/ReponseSucces' }
     Invalide:
       description: Données invalides
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Erreur' }
+          schema: { $ref: '#/components/schemas/ReponseErreur' }
+          example:
+            success: false
+            message: Email invalide
     NonAuthentifie:
-      description: Token manquant, invalide ou expiré
+      description: Token manquant, invalide, expiré ou compte désactivé
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Erreur' }
+          schema: { $ref: '#/components/schemas/ReponseErreur' }
+          example:
+            success: false
+            message: Accès non autorisé. Veuillez vous connecter.
+    Interdit:
+      description: Action réservée à l'auteur de la ressource ou à un administrateur
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ReponseErreur' }
+          example:
+            success: false
+            message: Non autorisé.
     Introuvable:
       description: Ressource introuvable
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Erreur' }
-    Conflit:
-      description: La ressource existe déjà (ex. email déjà utilisé)
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Erreur' }
+          schema: { $ref: '#/components/schemas/ReponseErreur' }
+          example:
+            success: false
+            message: Epreuve non trouvé.
     TropDeRequetes:
-      description: Trop de requêtes, réessaie plus tard
+      description: Trop de requêtes, réessayer plus tard
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Erreur' }
+          schema: { $ref: '#/components/schemas/ReponseErreur' }
+          example:
+            success: false
+            message: Trop de tentatives. Veuillez réessayer plus tard.
+    ErreurServeur:
+      description: Erreur serveur
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ReponseErreur' }
+          example:
+            success: false
+            message: Erreur serveur.
 
   schemas:
-    Succes:
+    # ------------------------------------------------------------- génériques
+    ReponseSucces:
       type: object
       properties:
         success: { type: boolean, example: true }
-        message: { type: string }
+        message: { type: string, example: Succès }
         data: { type: object, additionalProperties: true }
-    Erreur:
+    ReponseErreur:
       type: object
       properties:
         success: { type: boolean, example: false }
-        message: { type: string, example: '"email" is required' }
+        message: { type: string, example: "Email ou mot de passe incorrect." }
+    Pagination:
+      type: object
+      properties:
+        total: { type: integer, example: 42 }
+        page: { type: integer, example: 1 }
+        pages: { type: integer, example: 3 }
+        limit: { type: integer, example: 20 }
 
+    # ------------------------------------------------------------------ auth
     Inscription:
       type: object
-      required: [email, nom, prenom, password, password_confirm, universite, filiere, niveau]
+      required: [email, password, prenom, nom, universite, filiere, niveau]
       properties:
         email: { type: string, format: email, example: etudiant@gmail.com }
-        nom: { type: string, maxLength: 100, example: Youssouf }
-        prenom: { type: string, maxLength: 100, example: Orou }
-        password: { type: string, format: password, minLength: 8, example: Orou12345678 }
-        password_confirm: { type: string, format: password, example: Orou12345678 }
+        password: { type: string, format: password, minLength: 6, example: Orou12345678 }
+        nom: { type: string, example: BORGUI }
+        prenom: { type: string, example: Orou }
         numero: { type: string, example: '+229 01 23 45 67', description: Facultatif }
-        universite: { type: string, example: UAC, description: 'Code autorisé (voir util/option.js)' }
-        etablissement: { type: string, nullable: true, description: Facultatif (vide pour un établissement privé) }
-        filiere: { type: string, maxLength: 250, example: Administration des réseaux informatiques }
-        niveau: { type: string, example: L3, description: 'Code autorisé (voir util/option.js)' }
+        universite: { type: string, example: UAC, description: Code autorisé (voir src/utils/option.js) }
+        etablissement: { type: string, nullable: true, description: Facultatif }
+        filiere: { type: string, example: Administration des réseaux informatiques }
+        niveau: { type: string, example: L3, description: Code autorisé (CP1, CP2, L1, L2, L3, M1, M2, D1, D2, D3) }
+    ReponseInscription:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string, example: Inscription réussie. Vérifier votre email pour le code OTP. }
+        data:
+          type: object
+          properties:
+            etudiantID: { type: string, example: 665f1c2e8b3a4d0012345678 }
+            email: { type: string, format: email }
+            otpCode: { type: string, nullable: true, description: Présent uniquement en développement }
     VerificationOTP:
       type: object
       required: [email, otpCode]
@@ -452,9 +659,139 @@ components:
       type: object
       required: [email, password]
       properties:
+        email: { type: string, format: email, example: etudiant@gmail.com }
+        password: { type: string, format: password, example: Orou12345678 }
+    ResetPassword:
+      type: object
+      required: [email, otpCode, newPassword]
+      properties:
         email: { type: string, format: email }
-        password: { type: string, format: password }
-    ReponseConnexion:
+        otpCode: { type: string, pattern: '^\d{6}$', example: '123456' }
+        newPassword: { type: string, format: password, minLength: 6 }
+    ChangePassword:
+      type: object
+      required: [oldPassword, newPassword]
+      properties:
+        oldPassword: { type: string, format: password }
+        newPassword: { type: string, format: password, minLength: 6 }
+    ReponseToken:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string, example: Connexion réussie. }
+        data:
+          type: object
+          properties:
+            etudiant: { $ref: '#/components/schemas/EtudiantConnexion' }
+            token: { type: string, description: Token JWT à coller dans Authorize }
+    EtudiantConnexion:
+      type: object
+      properties:
+        id: { type: string, example: 665f1c2e8b3a4d0012345678 }
+        email: { type: string, format: email }
+        nom: { type: string }
+        prenom: { type: string }
+        numero: { type: string }
+        universite: { type: string, example: UAC }
+        etablissement: { type: string, nullable: true }
+        filiere: { type: string }
+        niveau: { type: string, example: L3 }
+        avatar: { type: string, example: '' }
+        isVerified: { type: boolean, example: true }
+        nomComplet: { type: string, example: BORGUI Orou }
+
+    # --------------------------------------------------------------- étudiant
+    ProfilEtudiant:
+      type: object
+      properties:
+        id: { type: string, example: 665f1c2e8b3a4d0012345678 }
+        email: { type: string, format: email }
+        nom: { type: string }
+        prenom: { type: string }
+        numero: { type: string }
+        universite: { type: string, example: UAC }
+        etablissement: { type: string, nullable: true }
+        filiere: { type: string }
+        niveau: { type: string, example: L3 }
+        avatar: { type: string, example: '' }
+        isVerified: { type: boolean, example: true }
+        nomComplet: { type: string, example: BORGUI Orou }
+        createdAt: { type: string, format: date-time }
+    ReponseProfil:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/ProfilEtudiant' }
+    UpdateProfil:
+      type: object
+      minProperties: 1
+      properties:
+        nom: { type: string, example: BORGUI }
+        prenom: { type: string, example: Orou }
+        numero: { type: string, example: '+229 01 23 45 67' }
+        universite: { type: string, example: UAC }
+        filiere: { type: string, example: Administration des réseaux informatiques }
+        etablissement: { type: string, nullable: true }
+        niveau: { type: string, example: L3 }
+        avatar: { type: string, example: /uploads/avatar-123.png }
+
+    # --------------------------------------------------------------- épreuves
+    Auteur:
+      type: object
+      description: Étudiant enrichi par populate (nom, prénom, nomComplet)
+      properties:
+        _id: { type: string, example: 665f1c2e8b3a4d0012345678 }
+        nom: { type: string, example: BORGUI }
+        prenom: { type: string, example: Orou }
+        nomComplet: { type: string, example: BORGUI Orou }
+    Epreuve:
+      type: object
+      properties:
+        _id: { type: string, example: 665f1c2e8b3a4d0012345678 }
+        etudiant:
+          oneOf:
+            - { type: string }
+            - { $ref: '#/components/schemas/Auteur' }
+        matiere: { type: string, example: Réseaux informatiques }
+        universite: { type: string, example: UAC }
+        etablissement: { type: string, nullable: true, example: ENEAM }
+        filiere: { type: string, example: Administration des réseaux informatiques }
+        niveau: { type: string, example: L3 }
+        photo: { type: string, example: '' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    EpreuveAjout:
+      type: object
+      required: [matiere, universite, niveau]
+      properties:
+        matiere: { type: string, example: Réseaux informatiques }
+        universite: { type: string, example: UAC }
+        etablissement: { type: string, example: ENEAM, description: Facultatif }
+        niveau: { type: string, example: L3 }
+        image: { type: string, format: binary, description: Image facultative (jpg, jpeg, png, webp, 10 Mo max) }
+    EpreuveModif:
+      type: object
+      description: Tous les champs sont facultatifs
+      properties:
+        matiere: { type: string, example: Réseaux informatiques }
+        universite: { type: string, example: UAC }
+        etablissement: { type: string, example: ENEAM }
+        niveau: { type: string, example: L3 }
+        image: { type: string, format: binary, description: Nouvelle image facultative (10 Mo max) }
+    ReponseListeEpreuves:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string, example: Succès }
+        data:
+          type: object
+          properties:
+            epreuves:
+              type: array
+              items: { $ref: '#/components/schemas/Epreuve' }
+            pagination: { $ref: '#/components/schemas/Pagination' }
+    ReponseEpreuve:
       type: object
       properties:
         success: { type: boolean, example: true }
@@ -462,49 +799,71 @@ components:
         data:
           type: object
           properties:
-            token: { type: string }
-    ResetPassword:
+            epreuve: { $ref: '#/components/schemas/Epreuve' }
+    ReponseDetailEpreuve:
       type: object
-      required: [email, otpCode, newPassword]
       properties:
-        email: { type: string, format: email }
-        otpCode: { type: string, pattern: '^\d{6}$', example: '123456' }
-        newPassword: { type: string, format: password, minLength: 8 }
-    ChangePassword:
-      type: object
-      required: [oldPassword, newPassword]
-      properties:
-        oldPassword: { type: string, format: password }
-        newPassword: { type: string, format: password, minLength: 8 }
-    UpdateProfil:
-      type: object
-      minProperties: 1
-      properties:
-        nom: { type: string, maxLength: 100 }
-        prenom: { type: string, maxLength: 100 }
-        numero: { type: string, maxLength: 30 }
-    EpreuveAjout:
-      type: object
-      required: [matiere, universite, etablissement, filiere, niveau]
-      properties:
-        matiere: { type: string, maxLength: 200, example: Réseaux informatiques }
-        universite: { type: string, maxLength: 100, example: UAC }
-        etablissement: { type: string, maxLength: 100 }
-        filiere: { type: string, maxLength: 250 }
-        niveau: { type: string, maxLength: 50, example: L3 }
-        image: { type: string, format: binary, description: "Image de l'épreuve" }
-    EpreuveModif:
-      type: object
-      description: Tous les champs sont facultatifs
-      properties:
-        matiere: { type: string, maxLength: 200 }
-        universite: { type: string, maxLength: 100 }
-        etablissement: { type: string, maxLength: 100 }
-        filiere: { type: string, maxLength: 250 }
-        niveau: { type: string, maxLength: 50 }
-        image: { type: string, format: binary, description: "Nouvelle image (facultatif)" }
-    Commentaire:
+        success: { type: boolean, example: true }
+        message: { type: string, example: Succès }
+        data:
+          type: object
+          properties:
+            epreuve:
+              allOf:
+                - $ref: '#/components/schemas/Epreuve'
+                - type: object
+                  properties:
+                    commentaire:
+                      type: array
+                      items: { $ref: '#/components/schemas/Commentaire' }
+                    isOwner: { type: boolean, example: false }
+
+    # ------------------------------------------------------------ commentaires
+    CommentaireInput:
       type: object
       required: [contenu]
       properties:
-        contenu: { type: string, example: 'Très utile, merci !' }
+        contenu: { type: string, minLength: 1, maxLength: 1000, example: Très utile, merci ! }
+        note: { type: integer, minimum: 1, maximum: 5, default: 5, example: 4 }
+    CommentaireModif:
+      type: object
+      minProperties: 1
+      description: Envoie au moins `contenu` ou `note`
+      properties:
+        contenu: { type: string, minLength: 1, maxLength: 1000, example: Très utile, merci ! }
+        note: { type: integer, minimum: 1, maximum: 5, example: 4 }
+    Commentaire:
+      type: object
+      properties:
+        _id: { type: string, example: 665f1c2e8b3a4d0012345678 }
+        epreuve: { type: string, example: 665f1c2e8b3a4d0012345678 }
+        autheur:
+          oneOf:
+            - { type: string }
+            - { $ref: '#/components/schemas/Auteur' }
+        contenu: { type: string, example: Très utile, merci ! }
+        note: { type: integer, minimum: 1, maximum: 5, example: 4 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ReponseCommentaire:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string, example: Commentaire ajouté }
+        data:
+          type: object
+          properties:
+            commentaire: { $ref: '#/components/schemas/Commentaire' }
+    ReponseListeCommentaires:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string, example: Succès }
+        data:
+          type: object
+          properties:
+            commentaire:
+              type: array
+              items: { $ref: '#/components/schemas/Commentaire' }
+            moyenne: { type: number, example: 4.2 }
+            pagination: { $ref: '#/components/schemas/Pagination' }
